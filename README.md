@@ -48,3 +48,7 @@ Tests cover data model, validation, history, plugin registry and archive manifes
 ## Reliability update
 
 Checkpoint writes are serialized and project switches wait for a durable checkpoint of the current fingerprint. The native JSON save is single-flight and checks the project epoch before marking clean. Active recovery sets cannot be deleted from the panel. Eleven Node unit tests passed locally, including five new race/failure regression tests. Browser smoke fixture: `python -m pip install playwright`, `python -m playwright install chromium`, then `python tests/browser_smoke.py`. The browser run was blocked by local browser policy in the development environment; no browser pass claimed.
+
+## Behavioral specification and regression gates
+
+The normative [specification](docs/SPEC.md) defines 24 requirements independent of Tuesday version. The latest local Node run has 27 passes, no failures or skips, including real JSZip 3.10.1, simulated adapter integration and fault injection. Run `npm install` then `npm test`; the browser smoke test and actual editor E2E are separate release gates. See `.github/workflows/reliability.yml`. Browser tests were blocked locally by navigation policy and unavailable upstream checkout, not passed. The plugin is still experimental. Native folder opens now stage files before replacing the project, and save status tracks the current checkpoint fingerprint. Asset hashes detect accidental corruption in new archives; older archives without checksums remain legacy. No production-ready claim.

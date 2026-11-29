@@ -2,10 +2,11 @@
 export class CheckpointQueue {
   constructor({fingerprint,capture,write,id}) {
     this.fingerprint=fingerprint;this.capture=capture;this.write=write;this.id=id;
-    this.last=null;this.tail=Promise.resolve();this.pending=0;
+    this.last=null;this.error=null;this.tail=Promise.resolve();this.pending=0;
   }
-  reset(id){this.id=id;this.last=null;}
+  reset(id){this.id=id;this.last=null;this.error=null;}
   isCurrent(){return this.last===this.fingerprint();}
+  state(){return this.pending?'saving':this.error?'failed':this.isCurrent()?'saved':'unsaved';}
   save({force=false}={}){
     const id=this.id;
     const task=this.tail.catch(()=>{}).then(async()=>{
@@ -16,11 +17,11 @@ export class CheckpointQueue {
       if(id!==this.id)throw Error('Project changed during checkpoint');
       await this.write(id,cp);
       if(id!==this.id)return false;
-      this.last=fingerprint;
+      this.last=fingerprint;this.error=null;
       return true;
     });
-    this.pending++;
-    this.tail=task.finally(()=>{this.pending--;});
+    this.pending++;this.error=null;
+    this.tail=task.catch(e=>{if(id===this.id)this.error=e;throw e;}).finally(()=>{this.pending--;});
     // Consumers receive the failure, while the next task may retry it.
     return this.tail;
   }

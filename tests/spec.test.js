@@ -24,3 +24,12 @@ test('REL-02: folder selection is staged and JSON validated before replacing pro
 });
 test('REL-07: normalized native asset paths must not collide',()=>{assert.throws(()=>stageFolder([file('a.mp3','one'),file('a.MP3','two')]),/collision/);assert.throws(()=>stageFolder([file('../escape','x')]),/Unsafe/);});
 test('REL-02: missing or ambiguous projects require explicit selection',async()=>{const staged=stageFolder([file('a.json',JSON.stringify(story)),file('b.json',JSON.stringify(story))]);assert.equal(staged.projects.length,2);await assert.rejects(readFolderProject(staged,'missing.json'),/not found/);});
+test('REL-01: saving a prior edit cannot display Saved for a newer edit',async()=>{
+ let content='a',release,entered;const gate=new Promise(r=>release=r),start=new Promise(r=>entered=r);
+ const q=new CheckpointQueue({id:'a',fingerprint:()=>content,capture:async()=>content,write:async()=>{entered();await gate;}});
+ assert.equal(q.state(),'unsaved');const p=q.save();await start;assert.equal(q.state(),'saving');content='b';release();await p;assert.equal(q.state(),'unsaved');await q.save();assert.equal(q.state(),'saved');
+});
+test('REL-01: quota failure stays failed until a retry has committed',async()=>{
+ let fail=true;const q=new CheckpointQueue({id:'a',fingerprint:()=> 'a',capture:async()=>cp(),write:async()=>{if(fail)throw Error('quota');}});
+ await assert.rejects(q.save(),/quota/);assert.equal(q.state(),'failed');fail=false;const p=q.save();assert.equal(q.state(),'saving');await p;assert.equal(q.state(),'saved');q.reset('b');assert.equal(q.state(),'unsaved');
+});
