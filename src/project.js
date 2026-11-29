@@ -15,6 +15,7 @@ export function checkPath(path) {
 }
 export function validateCheckpoint(cp) {
   if (cp?.format !== FORMAT || cp.version !== VERSION || cp.engine !== 'tuesday-1') throw Error('Unsupported project format or engine');
+  if (typeof cp.name !== 'string' || !cp.name.trim() || !Number.isSafeInteger(cp.createdAt) || cp.createdAt < 0) throw Error('Invalid checkpoint metadata');
   assertStory(cp.story);
   if (!Array.isArray(cp.assets) || cp.assets.length > MAX_ASSETS) throw Error('Invalid asset list');
   const seen = new Set(); let bytes=0;
@@ -31,23 +32,32 @@ export function validateCheckpoint(cp) {
 export function makeCheckpoint({story,assets,name='project',createdAt=Date.now()}) {
   return validateCheckpoint({format:FORMAT,version:VERSION,engine:'tuesday-1',name,createdAt,story:structuredClone(story),assets:assets.map(a=>({path:a.path,blob:a.blob,type:a.type||a.blob.type||''}))});
 }
+async function hash(bytes) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),b=>b.toString(16).padStart(2,'0')).join('');
+}
 // JSZip is supplied by the host; no bundled upstream code or external dependencies.
 export async function pack(cp, Zip) {
   validateCheckpoint(cp);
   const zip = new Zip();
-  const manifest = {...cp,assets:cp.assets.map((a,i)=>({path:a.path,type:a.type,entry:`assets/${i}`,size:a.blob.size}))};
+  const manifest = {...cp,integrity:'sha256',assets:[]};
+  for (let i=0;i<cp.assets.length;i++) {
+    const a=cp.assets[i],bytes=new Uint8Array(await a.blob.arrayBuffer());
+    const entry=`assets/${i}`;
+    manifest.assets.push({path:a.path,type:a.type,entry,size:bytes.length,sha256:await hash(bytes)});
+    zip.file(entry,bytes);
+  }
   zip.file(MANIFEST, JSON.stringify(manifest));
-  for (let i=0;i<cp.assets.length;i++) zip.file(`assets/${i}`,cp.assets[i].blob);
   return zip.generateAsync({type:'blob',compression:'STORE'});
 }
 export async function unpack(blob, Zip) {
   if (blob.size > MAX_BYTES + 16*1024*1024) throw Error('Archive too large');
-  const zip=await new Zip().loadAsync(blob);
+  const zip=await new Zip().loadAsync(await blob.arrayBuffer());
   const entry=zip.file(MANIFEST);
   if (!entry) throw Error('Missing project manifest');
   // JSZip does not guarantee a bounded inflate; only open projects you trust.
   const manifest=JSON.parse(await entry.async('string'));
   if (manifest.format!==FORMAT || manifest.version!==VERSION || manifest.engine!=='tuesday-1') throw Error('Unsupported archive format');
+  if (manifest.integrity !== undefined && manifest.integrity !== 'sha256') throw Error('Unsupported archive integrity format');
   assertStory(manifest.story);
   if (!Array.isArray(manifest.assets)||manifest.assets.length>MAX_ASSETS) throw Error('Invalid asset manifest');
   let bytes=0; const assets=[]; const paths=new Set();
@@ -58,6 +68,7 @@ export async function unpack(blob, Zip) {
     if(bytes>MAX_BYTES) throw Error('Declared assets too large');
     const f=zip.file(a.entry); if(!f) throw Error('Missing asset: '+a.path);
     const data=await f.async('uint8array'); if(data.byteLength!==a.size) throw Error('Asset size mismatch: '+a.path);
+    if (manifest.integrity === 'sha256' && (!/^[0-9a-f]{64}$/.test(a.sha256) || await hash(data)!==a.sha256)) throw Error('Asset integrity check failed: '+a.path);
     assets.push({path:a.path,type:a.type,blob:new Blob([data],{type:a.type||''})});
   }
   return validateCheckpoint({...manifest,assets});

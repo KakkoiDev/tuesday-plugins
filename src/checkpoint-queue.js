@@ -15,7 +15,8 @@ export class CheckpointQueue {
       const cp=await this.capture();
       if(id!==this.id)throw Error('Project changed during checkpoint');
       await this.write(id,cp);
-      if(id===this.id)this.last=fingerprint;
+      if(id!==this.id)return false;
+      this.last=fingerprint;
       return true;
     });
     this.pending++;

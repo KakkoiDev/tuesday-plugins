@@ -2,6 +2,7 @@
 // These global lexical bindings are supplied by the editor's classic script.
 import {makeCheckpoint,validateCheckpoint} from './project.js';
 import {record,step} from './history.js';
+import {stageFolder,readFolderProject} from './folder.js';
 export function createTuesday1Host(){
   if(typeof story_script==='undefined'||typeof project_files==='undefined'||typeof state_save!=='function'||typeof JSZip==='undefined'||typeof update_novel!=='function')throw Error('Unsupported Tuesday 1 editor');
   const listeners=new Set(); const sessions=new Set();
@@ -37,24 +38,45 @@ export function createTuesday1Host(){
   const session=()=>{epoch++;stable=true;if(!restoring)for(const fn of sessions)fn();};
   document.addEventListener('tue_story_open',session);document.addEventListener('tue_story_new',session);
   const getName=()=>typeof name_file==='string'?name_file:(typeof story_script.parameters?.title==='string'?story_script.parameters.title:Object.values(story_script.parameters?.title||{})[0])||'project';
-  return {
+  const stagedNewFolders=new WeakMap();
+  function swapAssets(assets,root){
+    const next=[];
+    try{for(const a of assets)next.push([a.path,URL.createObjectURL(a.blob),a.type]);}catch(e){for(const a of next)URL.revokeObjectURL(a[1]);throw e;}
+    const previous=project_files;project_files=next;countBytes=assets.reduce((n,a)=>n+a.blob.size,0);wf=root;epoch++;
+    for(const a of previous)URL.revokeObjectURL(a[1]);not_save=true;emit();
+  }
+  const host={
     capabilities:['project.snapshot','project.restore','history','archive'],Zip:JSZip,
     name:getName, stable:()=>stable&&!restoring&&!initializing,
     onChange(fn){listeners.add(fn);return()=>listeners.delete(fn);},onSession(fn){sessions.add(fn);return()=>sessions.delete(fn);},
     fingerprint(){return JSON.stringify(story_script)+'\n'+JSON.stringify(project_files);},
     guardSwitch(guard){
-      // Native file input handler was registered by upstream before the loader. Capture first.
-      const fileChange=e=>{
+      let generation=0;
+      const fileChange=async e=>{
         if(e.target!==img_file||!e.target.files?.length)return;
-        e.stopImmediatePropagation();const expected=e.target.files, mode=load_new;
-        guard(()=>{if(e.target.files!==expected||load_new!==mode)throw Error('Folder selection changed; retry');epoch++;loadFiles(e);});
+        e.stopImmediatePropagation();const serial=++generation,mode=load_new;
+        try{
+          const staged=stageFolder(e.target.files), field=document.getElementById('project_foler');
+          // Selecting assets for a new-project dialog must not modify the old project.
+          if(mode&&field&&document.getElementById('new_title')){stagedNewFolders.set(field,staged);field.value=staged.root;return;}
+          if(mode){
+            if(!confirm('Replace this project’s working-folder assets? A recovery checkpoint will be created first.'))return;
+            await guard(()=>{if(serial!==generation)throw Error('Folder selection changed; retry');swapAssets(staged.assets,staged.root);if(field?.isConnected)field.value=staged.root;});
+            return;
+          }
+          if(!staged.projects.length)throw Error('No project JSON found in this folder');
+          const name=await chooseProject(staged.projects.map(x=>x.name));if(!name)return;
+          const cp=await readFolderProject(staged,name);
+          if(serial!==generation)return;
+          await guard(()=>{if(serial!==generation)throw Error('Folder selection changed; retry');host.restore(cp);wf=staged.root;session();});
+        }catch(e){alert('Folder not opened: '+e.message);}
       };
-      // The upstream new-project confirmation is inline; cancel it until a durable checkpoint exists.
       const newClick=e=>{
         const el=e.target.closest?.('[onclick]');
         if(el?.getAttribute('onclick')!=='scen_editor_apply();open_tool();new_novel();create_project();')return;
         e.preventDefault();e.stopImmediatePropagation();
-        guard(()=>{if(!el.isConnected)throw Error('Project dialog closed; retry');scen_editor_apply();open_tool();new_novel();create_project();});
+        const field=document.getElementById('project_foler'),staged=field&&stagedNewFolders.get(field);
+        guard(()=>{if(!el.isConnected)throw Error('Project dialog closed; retry');scen_editor_apply();open_tool();new_novel();swapAssets(staged?.assets||[],staged?.root);create_project();});
       };
       document.addEventListener('change',fileChange,true);document.addEventListener('click',newClick,true);
       return()=>{document.removeEventListener('change',fileChange,true);document.removeEventListener('click',newClick,true);};
@@ -85,4 +107,16 @@ export function createTuesday1Host(){
     },
     dispose(){window.save_file=original.nativeSave;window.state_save=original.save;window.state_back=original.back;window.new_novel=original.newNovel;document.removeEventListener('tue_story_open',session);document.removeEventListener('tue_story_new',session);listeners.clear();sessions.clear();}
   };
+  return host;
+}
+
+function chooseProject(names){
+  if(names.length===1)return Promise.resolve(names[0]);
+  return new Promise(resolve=>{
+    const dialog=document.createElement('dialog'),form=document.createElement('form');form.method='dialog';
+    const label=document.createElement('label');label.textContent='Choose a project file ';const select=document.createElement('select');
+    for(const name of names){const o=document.createElement('option');o.value=name;o.textContent=name;select.append(o);}
+    label.append(select);const open=document.createElement('button');open.value='open';open.textContent='Open';const cancel=document.createElement('button');cancel.value='cancel';cancel.textContent='Cancel';form.append(label,open,cancel);dialog.append(form);document.body.append(dialog);
+    dialog.addEventListener('close',()=>{const result=dialog.returnValue==='open'?select.value:null;dialog.remove();resolve(result);},{once:true});dialog.showModal();
+  });
 }

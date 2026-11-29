@@ -1,0 +1,26 @@
+name: Reliability regression
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --ignore-scripts --no-audit --no-fund
+      - run: npm test
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_smoke.py
+      - run: |
+          git clone --no-checkout https://github.com/Kirilllive/tuesday-js.git /tmp/tuesday-js
+          git -C /tmp/tuesday-js checkout fce9b24c20c5a9c124753cc8daa314f7af88ddc8
+          python tools/install.py /tmp/tuesday-js
+          python tests/editor_e2e.py

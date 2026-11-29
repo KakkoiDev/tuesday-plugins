@@ -12,8 +12,8 @@ test('registry rejects unsupported capabilities and cleans up',async()=>{let n=0
 // Test the manifest/asset contract through a ZIP-shaped in-memory fake, not real ZIP compression.
 class FakeZip {
   files=new Map();
-  file(name,v){if(arguments.length>1){this.files.set(name,v);return this;}const x=this.files.get(name);return x===undefined?null:{async:async kind=>kind==='string'?x:new Uint8Array(await x.arrayBuffer())};}
-  async generateAsync(){const blob=new Blob([]);blob.files=this.files;return blob;}
+  file(name,v){if(arguments.length>1){this.files.set(name,v);return this;}const x=this.files.get(name);return x===undefined?null:{async:async kind=>kind==='string'?x:x instanceof Blob?new Uint8Array(await x.arrayBuffer()):x};}
+  async generateAsync(){const blob=new Blob([]);blob.files=this.files;blob.arrayBuffer=async()=>Object.assign(new ArrayBuffer(0),{files:blob.files});return blob;}
   async loadAsync(blob){this.files=blob.files;return this;}
 }
 test('archive roundtrip preserves nested assets with equal basenames',async()=>{const cp=makeCheckpoint({story:story(),assets:[asset('art/a.png','one'),asset('other/a.png','two')]});const z=await pack(cp,FakeZip);const restored=await unpack(z,FakeZip);assert.deepEqual(restored.story,cp.story);assert.deepEqual(await Promise.all(restored.assets.map(a=>a.blob.text())),['one','two']);});

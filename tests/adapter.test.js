@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {createTuesday1Host} from '../src/tuesday1.js';
+import {makeCheckpoint} from '../src/project.js';
+const model=(title='old')=>({parameters:{languares:['en'],title:{en:title}},intro:[{text:'hello'}]});
+const file=(path,text)=>{const f=new Blob([text]);Object.defineProperty(f,'webkitRelativePath',{value:'Novel/'+path});return f;};
+function fixture(t){
+ const events=new Map(),alerts=[],fields=new Map(),oldURL=URL.createObjectURL(new Blob(['old bytes']));
+ const doc={addEventListener:(n,f)=>{const a=events.get(n)||[];a.push(f);events.set(n,a);},removeEventListener:(n,f)=>events.set(n,(events.get(n)||[]).filter(x=>x!==f)),getElementById:n=>fields.get(n)};
+ const fire=async(n,e)=>{for(const f of events.get(n)||[])await f(e);};
+ const globals={window:globalThis,self:globalThis,top:globalThis,document:doc,story_script:model(),project_files:[['old.png',oldURL,'image/png']],back_up:[JSON.stringify(model())],state_num:0,not_save:true,JSZip:class{},state_save(){},state_back(){},new_novel(){globalThis.story_script=model('new');},save_file(){},update_novel(){},name_file:'old.json',languare:'en',countBytes:9,wf:'Old/',img_file:{files:[]},load_new:false,alert:s=>alerts.push(s),confirm:()=>true};
+ const prev=new Map(Object.keys(globals).map(k=>[k,Object.getOwnPropertyDescriptor(globalThis,k)]));Object.assign(globalThis,globals);
+ const host=createTuesday1Host();const off=host.guardSwitch(async action=>action());
+ t.after(()=>{off();host.dispose();for(const a of globalThis.project_files)URL.revokeObjectURL(a[1]);URL.revokeObjectURL(oldURL);for(const [k,d] of prev)d?Object.defineProperty(globalThis,k,d):delete globalThis[k];delete globalThis.showSaveFilePicker;});
+ const select=async(files,mode=false)=>{globalThis.img_file.files=files;globalThis.load_new=mode;let stopped=false;await fire('change',{target:globalThis.img_file,stopImmediatePropagation(){stopped=true;}});assert.equal(stopped,true);};
+ return {host,select,alerts,fields,oldURL,fire};
+}
+test('REL-02: adapter refuses malformed native folder without changing current story or assets',async t=>{const f=fixture(t);await f.select([file('bad.json','{')]);assert.deepEqual(globalThis.story_script,model());assert.equal(globalThis.project_files[0][1],f.oldURL);assert.equal(await(await fetch(f.oldURL)).text(),'old bytes');assert.match(f.alerts[0],/Invalid project JSON/);});
+test('REL-02: adapter opens valid native folder and emits a new session',async t=>{const f=fixture(t);let events=0;f.host.onSession(()=>events++);await f.select([file('next.json',JSON.stringify(model('next'))),file('art.png','new bytes')]);assert.deepEqual(globalThis.story_script,model('next'));assert.equal(events,1);const cp=await f.host.capture();assert.equal(await cp.assets[1].blob.text(),'new bytes');assert.equal(globalThis.wf,'Novel/');});
+test('REL-03: choosing assets for a new project does not replace existing assets before confirmation',async t=>{const f=fixture(t);const field={value:'',isConnected:true};f.fields.set('project_foler',field);f.fields.set('new_title',{});await f.select([file('art.png','new bytes')],true);assert.equal(field.value,'Novel/');assert.equal(globalThis.project_files[0][1],f.oldURL);assert.deepEqual(globalThis.story_script,model());});
+test('REL-05: canceled save leaves dirty flag true; successful save clears it',async t=>{fixture(t);globalThis.showSaveFilePicker=async()=>{throw Object.assign(Error('cancel'),{name:'AbortError'});};await globalThis.save_file();assert.equal(globalThis.not_save,true);globalThis.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{},close:async()=>{}})});await globalThis.save_file();assert.equal(globalThis.not_save,false);});
+test('REL-05: same story in a new workspace cannot be marked clean by old save',async t=>{const f=fixture(t);let release,entered;const gate=new Promise(r=>release=r),start=new Promise(r=>entered=r);globalThis.showSaveFilePicker=async()=>({createWritable:async()=>({write:async()=>{entered();await gate;},close:async()=>{}})});const save=globalThis.save_file();await start;await f.fire('tue_story_open',{});globalThis.not_save=true;release();await save;assert.equal(globalThis.not_save,true);});
+test('REL-08: failed restore rolls back original data and keeps old asset URLs alive',async t=>{const f=fixture(t);globalThis.update_novel=()=>{throw Error('render failed')};const cp=makeCheckpoint({story:model('next'),assets:[{path:'new.png',blob:new Blob(['new'])}]});assert.throws(()=>f.host.restore(cp),/render failed/);assert.deepEqual(globalThis.story_script,model());assert.equal(await(await fetch(f.oldURL)).text(),'old bytes');});
