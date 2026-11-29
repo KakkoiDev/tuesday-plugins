@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>Tuesday plugins browser reliability tests</title>
+<script type="module">
+import {CheckpointQueue} from '../src/checkpoint-queue.js';
+import {openDB,checkpoint,list,remove} from '../src/storage.js';
+import {makeCheckpoint} from '../src/project.js';
+const assert=(v,m)=>{if(!v)throw Error(m);};
+window.run=async()=>{
+ const id='test-'+crypto.randomUUID(), db=await openDB(); let text='a';
+ const snapshot=()=>makeCheckpoint({name:'test',story:{parameters:{languares:['en']},intro:[{text}]},assets:[{path:'art.png',blob:new Blob(['bytes'])}]});
+ const q=new CheckpointQueue({id,fingerprint:()=>text,capture:async()=>snapshot(),write:(id,cp)=>checkpoint(db,id,cp)});
+ await q.save();text='b';await q.protect(()=>{text='c';});
+ let item=(await list(db)).find(x=>x.id===id);assert(item.revisions[0].story.intro[0].text==='b','guard must save b before switching');
+ db.close();const reopened=await openDB();item=(await list(reopened)).find(x=>x.id===id);assert(await item.revisions[0].assets[0].blob.text()==='bytes','blob survived reopen');
+ for(let i=0;i<4;i++)await checkpoint(reopened,id,snapshot());item=(await list(reopened)).find(x=>x.id===id);assert(item.revisions.length===3,'retention');await remove(reopened,id);assert(!(await list(reopened)).some(x=>x.id===id),'delete');reopened.close();return 'PASS: real IndexedDB transactions, reopen, blob integrity, retention, deletion and switch guard';
+};
+</script>

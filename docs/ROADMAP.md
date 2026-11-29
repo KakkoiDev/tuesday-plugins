@@ -41,3 +41,10 @@ Tuesday 2 inspected at [c0b7833](https://github.com/Kirilllive/Tuesday_2/commit/
 ## Tuesday 2 port gate
 
 Wait for a licensed working source release. Inspect documented lifecycle/serialization, stable story IDs and extension APIs; build `src/tuesday2.js` implementing the same host contract. Implement import mapping only after actual native schema and assets format are known; preserve native payload alongside converted data until a roundtrip is proven. Use shared fixture projects and the exact same behavioral tests for both adapters. Never claim a missing runtime/preview or disconnected DOM is fixed by installing a plugin into a prototype. Those are host implementation prerequisites.
+
+## Reliability increment
+
+- Serialized checkpoint queue and durable switch guard added. Blocks a switch on simulated quota failure; retries when the fingerprint changes mid-write; rejects stale queued work across session IDs. Five regression tests passed locally (11 total).
+- Native folder/new-project interception is tied to the pinned Tuesday 1 browser editor and must be verified against real UI. Native load may still fail after checkpoint; recover the previous snapshot explicitly. No guarantee for pending modal drafts or crashes before a checkpoint commits.
+- Native save is single-flight and epoch-aware. Active recovery set deletion blocked in UI.
+- Real Chromium IndexedDB smoke fixture added; local browser policy blocked navigation. Still required: full upstream editor E2E, real archive roundtrip, quota and crash tests, safe handling of staged asset folder replacement, dedup, cross-tab tests and preview isolation. No production readiness claim.

@@ -5,10 +5,10 @@ import {record,step} from './history.js';
 export function createTuesday1Host(){
   if(typeof story_script==='undefined'||typeof project_files==='undefined'||typeof state_save!=='function'||typeof JSZip==='undefined'||typeof update_novel!=='function')throw Error('Unsupported Tuesday 1 editor');
   const listeners=new Set(); const sessions=new Set();
-  let restoring=false,initializing=0,stable=true;
+  let restoring=false,initializing=0,stable=true,epoch=0,saving=false;
   const original={save:window.state_save,back:window.state_back,newNovel:window.new_novel,nativeSave:window.save_file};
   const emit=()=>{if(!restoring&&!initializing)for(const fn of listeners)fn();};
-  window.new_novel=function(...args){stable=false;initializing++;try{return original.newNovel.apply(this,args);}finally{initializing--;}};
+  window.new_novel=function(...args){epoch++;stable=false;initializing++;try{return original.newNovel.apply(this,args);}finally{initializing--;}};
   window.state_save=function(){
     const next=record(back_up,state_num,JSON.stringify(story_script));back_up=next.history;state_num=next.cursor;not_save=true;emit();
   };
@@ -18,19 +18,23 @@ export function createTuesday1Host(){
     update_novel();emit();
   };
   window.save_file=async function(){
-    const text=JSON.stringify(story_script), name=String(getName()).replace(/\.json$/i,'').replace(/[^\p{L}\p{N}_-]+/gu,'_')||'project';
+    if(saving){alert('A save is already in progress');return;}
+    const savedEpoch=epoch, text=JSON.stringify(story_script), name=String(getName()).replace(/\.json$/i,'').replace(/[^\p{L}\p{N}_-]+/gu,'_')||'project';
+    saving=true;
+    try{
     if(typeof window.showSaveFilePicker==='function'&&window.self===window.top){
       try{
         const file=await window.showSaveFilePicker({suggestedName:name+'.json',types:[{description:'Tuesday JSON',accept:{'application/json':['.json']}}]});
         const writer=await file.createWritable();try{await writer.write(text);await writer.close();}catch(e){try{await writer.abort();}catch{}throw e;}
-        if(JSON.stringify(story_script)===text)not_save=false;
+        if(epoch===savedEpoch&&JSON.stringify(story_script)===text)not_save=false;
       }catch(e){if(e.name!=='AbortError')alert('Save failed: '+e.message);}
     }else{
       const url=URL.createObjectURL(new Blob([text],{type:'application/json'}));download_files(name+'.json',url);setTimeout(()=>URL.revokeObjectURL(url),30000);
       // Browser download completion is not observable. Keep dirty state conservative.
     }
+    }finally{saving=false;}
   };
-  const session=()=>{stable=true;if(!restoring)for(const fn of sessions)fn();};
+  const session=()=>{epoch++;stable=true;if(!restoring)for(const fn of sessions)fn();};
   document.addEventListener('tue_story_open',session);document.addEventListener('tue_story_new',session);
   const getName=()=>typeof name_file==='string'?name_file:(typeof story_script.parameters?.title==='string'?story_script.parameters.title:Object.values(story_script.parameters?.title||{})[0])||'project';
   return {
@@ -38,6 +42,23 @@ export function createTuesday1Host(){
     name:getName, stable:()=>stable&&!restoring&&!initializing,
     onChange(fn){listeners.add(fn);return()=>listeners.delete(fn);},onSession(fn){sessions.add(fn);return()=>sessions.delete(fn);},
     fingerprint(){return JSON.stringify(story_script)+'\n'+JSON.stringify(project_files);},
+    guardSwitch(guard){
+      // Native file input handler was registered by upstream before the loader. Capture first.
+      const fileChange=e=>{
+        if(e.target!==img_file||!e.target.files?.length)return;
+        e.stopImmediatePropagation();const expected=e.target.files, mode=load_new;
+        guard(()=>{if(e.target.files!==expected||load_new!==mode)throw Error('Folder selection changed; retry');epoch++;loadFiles(e);});
+      };
+      // The upstream new-project confirmation is inline; cancel it until a durable checkpoint exists.
+      const newClick=e=>{
+        const el=e.target.closest?.('[onclick]');
+        if(el?.getAttribute('onclick')!=='scen_editor_apply();open_tool();new_novel();create_project();')return;
+        e.preventDefault();e.stopImmediatePropagation();
+        guard(()=>{if(!el.isConnected)throw Error('Project dialog closed; retry');scen_editor_apply();open_tool();new_novel();create_project();});
+      };
+      document.addEventListener('change',fileChange,true);document.addEventListener('click',newClick,true);
+      return()=>{document.removeEventListener('change',fileChange,true);document.removeEventListener('click',newClick,true);};
+    },
     async capture(){
       if(!stable||restoring||initializing)throw Error('Project switch is incomplete; finish opening or creating the project first');
       const story=structuredClone(story_script),name=getName();
@@ -60,7 +81,7 @@ export function createTuesday1Host(){
         story_script=previous.story;project_files=previous.files;back_up=previous.history;state_num=previous.cursor;not_save=previous.dirty;name_file=previous.name;languare=previous.lang;countBytes=previous.bytes;
         try{update_novel();}catch{}throw e;
       }finally{restoring=false;}
-      stable=true;for(const a of previous.files)URL.revokeObjectURL(a[1]);
+      epoch++;stable=true;for(const a of previous.files)URL.revokeObjectURL(a[1]);
     },
     dispose(){window.save_file=original.nativeSave;window.state_save=original.save;window.state_back=original.back;window.new_novel=original.newNovel;document.removeEventListener('tue_story_open',session);document.removeEventListener('tue_story_new',session);listeners.clear();sessions.clear();}
   };
